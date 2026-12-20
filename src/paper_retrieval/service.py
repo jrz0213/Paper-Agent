@@ -332,22 +332,31 @@ class PaperSearchService:
         中文注释：limit 为 None 时只去重不截断，供上层统一排序后再取最终结果。
         """
 
-        seen: set[str] = set()
+        seen: dict[str, PaperDocument] = {}
         unique: list[PaperDocument] = []
         for paper in papers:
             key = self._paper_key(paper)
             if key in seen:
+                target = seen[key]
+                for attr in ("abstract", "pdf_url", "url", "year", "authors", "venue",
+                             "journal_conference", "volume", "issue", "publication_date", "doi"):
+                    current = getattr(target, attr)
+                    if not current or (isinstance(current, str) and not current.strip()):
+                        setattr(target, attr, getattr(paper, attr))
+                sources = target.metadata.setdefault("found_sources", [])
+                for source in (target.source, paper.source):
+                    if source and source not in sources:
+                        sources.append(source)
                 continue
-            seen.add(key)
-            unique.append(paper)
-            if limit is not None and len(unique) >= limit:
-                break
+            if limit is None or len(unique) < limit:
+                seen[key] = paper
+                unique.append(paper)
         return unique
 
     def _paper_key(self, paper: PaperDocument) -> str:
         """生成稳定的去重键。"""
 
-        paper_id = (paper.paperId or "").strip().lower()
+        paper_id = (paper.doi or paper.paperId or "").strip().lower()
         if paper_id:
             return f"paper_id:{paper_id}"
         return f"title:{paper.title.strip().lower()}"

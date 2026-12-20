@@ -1,295 +1,158 @@
-<div align="center">
+# Paper Agent · 中文科研工作台
 
-# Paper-Agent · 智能论文检索与综述写作工作台
+从研究问题出发，检索论文，筛选要读的文献，再生成带参考文献的综述。你也可以从自己的 PDF 开始，只让工作台阅读你选中的材料。
 
-**输入一个研究主题 → 收获一份可全程追踪的领域综述**
+[本次更新](#本次更新) · [快速启动](#快速启动) · [如何调用新功能](#如何调用新功能) · [使用指南](使用说明.md) · [上游项目](https://github.com/Tswoen/Paper-Agent)
 
-[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Vue](https://img.shields.io/badge/Frontend-Vue_3-42B883?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
-[![LangGraph](https://img.shields.io/badge/Workflow-LangGraph-1C3C3C?logo=langchain&logoColor=white)](https://langchain-ai.github.io/langgraph/)
-[![uv](https://img.shields.io/badge/Package%20Manager-uv-DE5FE9?logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
+![新版研究首页，包含检索条件、导入 PDF、文献库和研究问题示例](assets/workspace-home.png)
 
-</div>
+## 本次更新
 
----
+本仓库基于 [Tswoen/Paper-Agent 的 faddd5e](https://github.com/Tswoen/Paper-Agent/tree/faddd5e8d0904e52c590b71f59f77c96d380f1bd) 开发。V2.1 和 V2.2 是本分支的版本号。上游已有的多源检索、分阶段阅读、分析和写作流程继续保留。
 
-## 🆕 2.0 版本更新
+### V2.2 · 可以先选文献，再写综述
 
-Paper-Agent 2.0 是相对旧版 1.x 的一次**全新重写**。它保留了旧版「检索 → 阅读 → 分析 → 写作」的多智能体核心思路，但在工程实现上做了全面升级：
+| 更新 | 怎么用 |
+| --- | --- |
+| 工作台改版 | 首页集中放置检索条件、PDF 导入、文献库和研究问题示例。研究完成后默认收起执行流程，正文和 Word 导出按钮优先显示。 |
+| 本地 PDF 导入 | 选择或拖入多份文字版 PDF，每份最多 32 MB。重复文件自动合并，扫描件请先做 OCR。 |
+| 人工筛选 | 点击「先检索」查看候选，勾选需要的论文，再点「使用所选文献」。确认数量后启动研究，工作流会跳过新一轮网络检索。 |
+| 会话文献库 | 按题名、作者、年份、DOI 或标签筛选。支持收藏、批量替换标签、移出和恢复。不同会话分别管理。 |
+| 文献对比 | 从已有阅读笔记或全文抽取结果中并列展示研究方法、主要发现和局限。没有笔记时保留空缺。 |
+| 文件导出 | 综述可下载为 Word，题录可导出为 BibTeX 或 RIS，对比表可导出为 CSV。勾选后仅导出所选条目。 |
 
-- **前端**改为 Vue 3 + TypeScript + Vite，交互更现代、响应更快；
-- **包管理**统一使用 `uv`，一条命令即可完成 Python 依赖安装；
-- **论文来源**从单一 arXiv 扩展到 arXiv、OpenAlex、Semantic Scholar 三源检索；
-- **会话持久化**改用 SQLite + 文件系统，浏览器刷新后历史线程不丢失；
-- **异常重启恢复**会在服务启动时对账孤儿后台任务，解除永久运行锁并保留中断审计事件；
-- **实时进度**基于 SSE 推送到工作台，从检索到写作每一步都可观察。
+![会话文献库示例，展示本地 PDF 与检索结果的混合选择和导出](assets/workspace-library.png)
 
+*截图使用演示数据。文献库中的「移出」可撤销，原始 PDF 和历史综述仍保留。*
 
----
+### V2.1 · 提高检索与引用的可靠性
 
-## 👀 界面概览
+- **检索条件**　可选 arXiv、OpenAlex 和 Semantic Scholar，设置年份范围、排除词、检索上限和精读上限。精读上限设为 0 时仅读摘要或 PDF 开头节选。
+- **DOI 与重复记录**　修正 arXiv DOI 被截断的问题。多来源命中同一 DOI 时，合并已有摘要、作者、PDF 地址等字段，避免先返回的空摘要导致漏读。
+- **引用核查**　保护 Markdown 链接和诸如 `[0,1]` 的数值区间。无法匹配文献记录的引用会标为「〔引用待核实〕」，便于回到原文复查。
+- **任务恢复**　刷新或临时断线后，工作台会重新订阅仍在运行的任务。服务重启后的续跑依赖已保存的检查点。
+- **筛选反馈**　语义筛选失败时保留候选并提示未完成筛选的篇数。后台限制已结束任务的内存回放记录数量。
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/a88a2823-9724-4a7a-aee4-fafbfef068a6" width="720" alt="Paper-Agent 会话工作台" />
-  <br>
-  <em>输入研究主题，实时追踪检索 → 阅读 → 分析 → 大纲 → 写作全流程进度</em>
-</p>
+## 快速启动
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/e312fc8b-d84e-46f5-86df-5202d2197dfe" width="720" alt="Paper-Agent 系统设置" />
-  <br>
-  <em>在浏览器中一次配好模型服务，一键测试连通性</em>
-</p>
+准备 Git、Node.js 22 或 24（含 npm）和 [uv](https://docs.astral.sh/uv/)。项目使用 Python 3.12。
 
----
-
-## 🎯 为什么是 Paper-Agent？
-
-做学术调研时，你一定经历过这些：
-
-| 场景 | 传统方式 | **Paper-Agent** |
-|------|---------|-----------------|
-| 初步了解陌生研究方向 | 手动搜索多个来源，逐个打开论文判断相关度，**耗时费力** | 从 arXiv / OpenAlex / Semantic Scholar 自动检索，按主题和约束去重、筛选、整理 |
-| 论文阅读与资料积累 | 读完一篇记一篇笔记，资料散落在各处，**容易丢失和重复** | 先读摘要判断相关性，再按条件下载全文、解析、切分，建立本地可检索资料 |
-| 撰写领域综述 | 边读边写，反复调整结构，**常常写到一半推倒重来** | 从子主题分析和全局分析生成结构化大纲，再逐节按证据写作 |
-| 管理长流程任务 | 每跑一步都担心进度、状态和重启后丢失，**不敢中途停下** | 会话、运行状态、阶段产物和实时进度都在工作台可见，可随时保存与恢复 |
-| 控制模型成本 | 全程用一个模型档位，**不清楚每个环节花了多少 token** | 不同阶段使用不同模型档位，并展示实际 token 用量 |
-
-> **Paper-Agent 不只是论文摘要工具，而是一个完整的 AI 研究助理——它找得到论文、读得懂全文、理得清脉络、写得出综述。**
-
----
-
-## ✨ 核心特性
-
-| | 特性 | 一句话说明 |
-|--|------|-----------|
-| 🔍 | **多来源论文检索** | 内置 arXiv、OpenAlex、Semantic Scholar 连接器，统一为 `PaperDocument`，按年份、来源、数量和排除词筛选并去重评分 |
-| 📖 | **从摘要到全文的渐进式阅读** | 先读摘要判断相关性，满足条件的论文走下载 → PDF 转 Markdown → 分块 → 抽取 → 写入本地向量库；依赖不可用时保存恢复现场 |
-| 🔬 | **分层研究分析** | `AnalyseAgent` 先按子主题逐篇分析，再做全局综合，形成研究现状、共识、争议、空白、时间演化与展望等结构化内容 |
-| ✍️ | **证据约束下的综述写作** | `WritingOutlineAgent` 生成大纲与证据映射，`WritingAgent` 逐节写作、证据不足时检索补充、完成后审查并限次修改 |
-| 📡 | **实时会话工作台** | SSE 实时推送检索、阅读、分析、大纲与逐节写作进度，SQLite + 文件系统持久化，刷新后历史可恢复 |
-| 🎛️ | **可视化模型配置** | 在浏览器里用一张表单配好服务商预设、接口协议、API 地址、密钥与模型，可拉取模型列表、一键测试连通性，保存即生效 |
-
----
-
-## 🔧 工作流
-
-```mermaid
-flowchart LR
-    U[研究主题] --> S[SearchAgent\n生成检索计划]
-    S --> R[多来源检索\narXiv / OpenAlex / Semantic Scholar]
-    R --> RA[ReadAgent\n摘要阅读与相关性判断]
-    RA --> FT[全文处理\n下载 / Markdown / 分块 / 向量索引]
-    FT --> A[AnalyseAgent\n子主题分析与全局分析]
-    A --> O[WritingOutlineAgent\n生成章节与证据映射]
-    O --> W[WritingAgent\n逐节写作与审查]
-    W --> P[会话产物\n综述正文与引用]
-    FT -. 依赖不可用 .-> C[保存恢复现场]
-    C -. 修复配置后继续 .-> RA
+```bash
+git clone https://github.com/jrz0213/Paper-Agent.git
+cd Paper-Agent
 ```
 
----
+**Windows** 用户可以双击 [Start-Paper-Agent.cmd](Start-Paper-Agent.cmd)。脚本会同步 Python 依赖，首次启动时自动构建缺失的前端页面。如果没有 uv，脚本会尝试通过本机的 `py -3.12` 创建临时环境并安装 uv。
 
-## 📦 技术栈
+**手动启动** 适用于 Windows、macOS 和 Linux。在仓库根目录执行以下命令。
 
-| 层级 | 技术选型 |
-|------|---------|
-| 运行时 | Python 3.12+、`uv`、Uvicorn |
-| 后端 API | FastAPI、REST、Server-Sent Events（SSE） |
-| 工作流 | LangGraph、TypedDict 共享状态 |
-| Agent | Search、Read、Analyse、Writing Outline、Writing |
-| LLM 适配 | OpenAI 兼容协议、Anthropic Messages 协议 |
-| 论文来源 | arXiv、OpenAlex、Semantic Scholar |
-| 全文处理 | `pypdf`、Markdown 转换、文本分块 |
-| 向量检索 | ChromaDB |
-| 会话存储 | SQLite + 本地 JSON/Markdown/向量文件 |
-| 前端 | Vue 3、TypeScript、Vite、Vue Router、Lucide |
-
----
-
-## 📂 项目目录
-
-```text
-Paper-Agent/
-├── main.py                         # FastAPI 本地启动入口
-├── pyproject.toml                  # Python 项目元数据与依赖
-├── package.json                    # 根目录前端快捷命令
-├── config/
-│   ├── model.json                  # 本地模型配置，不提交
-│   ├── settings.example.json       # 模型配置示例
-│   └── system.yaml                 # 系统默认参数
-├── front/                          # Vue 3 + TypeScript 前端
-│   ├── src/api/                    # 会话与设置 API 客户端
-│   ├── src/components/             # 工作台、状态和会话组件
-│   ├── src/views/                  # 会话工作台、系统设置页
-│   └── vite.config.ts              # 开发服务器、代理和端口配置
-├── src/
-│   ├── agents/                     # Agent 定义、模型调用和写作工具
-│   ├── api/                        # FastAPI 应用与路由
-│   ├── graph/                      # LangGraph 主流程和各阶段节点
-│   ├── llm/                        # Provider 适配、配置解析和统一响应
-│   ├── models/                     # 会话、协议和阅读领域模型
-│   ├── paper_retrieval/            # 论文模型、检索服务和来源连接器
-│   ├── repositories/               # SQLite、JSON、Chroma 与阶段产物持久化
-│   ├── services/                   # 会话、运行、设置和工作流服务
-│   └── utils/                      # 日志、缓存、全文解析和分块工具
-├── data/                           # 本地数据库、论文缓存、会话和向量数据
-├── logs/                           # 运行日志
-└── test/                           # unittest 测试与联调辅助代码
+```bash
+uv sync --frozen --python 3.12
+npm --prefix front ci --replace-registry-host=always
+npm run front:build
+uv run --frozen python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
----
+打开 [本地工作台](http://127.0.0.1:8000)，进入「系统设置」配置模型、测试连接并保存。更新前端源码后请重新执行上面的两条 npm 命令。按 Ctrl+C 停止服务。
 
-## 🚀 快速开始
+## 第一次使用
 
-### 1. 安装项目依赖
+以「比较长文本摘要方法」为例，可以从以下两条路径中选择。
 
-在项目根目录执行：
+1. **自动研究**　填写「对比抽取式和生成式长文本摘要方法，重点讨论数据集、评价指标和局限」，设置年份和阅读数量，点击「开始研究」。模型会规划检索方向。
+2. **自己选论文**　输入 `long document summarization`，点击「先检索」。这一步用原关键词查询数据库，不调用生成模型。导入自己的 PDF，勾选要纳入的论文，点击「使用所选文献」。将输入框改成完整的中文研究问题，再点击「开始研究」。
 
-```powershell
-uv init
-uv venv --python 3.12
-uv sync
-npm run front:install
+完成后，在文献库查看「对比」并导出表格。在最终综述旁点击「导出 Word」保存正文及参考文献。导出的引用编号是普通文本，复杂公式和图片可能需要另行排版。
+
+## 如何调用新功能
+
+在网页上可以通过下面的入口调用。运行前请先在「系统设置」中保存模型配置。
+
+| 想完成的操作 | 页面入口 |
+| --- | --- |
+| 只看指定年份或来源 | 首页 → 检索条件 → 选择来源、起止年份、检索上限和排除词 |
+| 只读摘要 | 检索条件 → 精读上限填 0 |
+| 仅用自己的 PDF 写综述 | 导入 PDF → 勾选文件 → 使用所选文献 → 输入研究问题 → 开始研究 |
+| 把网络论文和本地 PDF 一起分析 | 先检索 → 导入 PDF → 切到「全部」→ 一次勾选两类论文 → 使用所选文献 |
+| 恢复自动检索 | 点击输入框下方「仅使用已选的…篇文献」旁的 × |
+| 查看方法、发现和局限 | 阅读完成后打开文献库 → 勾选论文 → 对比 → CSV |
+| 收藏或恢复论文 | 文献库中点击星标收藏。移出后可在「已移出」勾选并恢复 |
+| 导出文献与正文 | 文献库 → 勾选 → BibTeX 或 RIS。最终综述 → 导出 Word |
+
+### 通过 Python 调用本地 API
+
+启动服务后，可以查看 [接口文档](http://127.0.0.1:8000/docs)。以下示例使用项目自带的 `httpx`，在同一个 Python 会话中依次执行。先创建会话并预检索，查看候选编号。这一步不调用生成模型。
+
+```python
+import httpx
+
+client = httpx.Client(base_url="http://127.0.0.1:8000", timeout=120)
+session = client.post("/api/sessions", json={"title": "摘要方法对比"}).raise_for_status().json()["session"]
+base = "/api/sessions/" + session["key"]
+options = {"year_from": 2020, "max_results": 10, "sources": ["arxiv", "openalex"]}
+result = client.post(base + "/library/search", json={
+    "topic": "long document summarization", "constraints": options
+}).raise_for_status().json()
+print("未成功的来源", result["failed"])
+rows = client.get(base + "/library").raise_for_status().json()["rows"]
+for i, row in enumerate(rows):
+    print(i, row["paper"]["title"], row["key"])
 ```
 
-如果你已经有可用的 Python 3.12 虚拟环境，也可以直接执行 `uv sync` 和 `npm run front:install`。
+接着输入要纳入的编号，例如 `0,2`。提交研究会调用配置的模型，可能产生费用。若想自动检索，请把 `constraints` 换成上面的 `options`，省略 `library_keys`。
 
-### 2. 创建本地模型配置
-
-推荐通过 Web 工作台的「模型设置」页面修改和测试配置。也可以手动拷贝 `config/model.example.json` 为 `config/model.json`，至少确认：
-
-1. `providers` 中存在一个可用 Provider，并填写 `api_base`；
-2. `api_key` 或 `api_key_env` 能提供有效密钥；
-3. `agents.default_agent` 已配置；
-4. （可选）`embedding_profiles.default_embedding` 指向可用的 embedding Provider。不配置时阅读节点会跳过向量索引，其余流程不受影响。
-
-### 3. 启动后端
-
-```powershell
-uv run python main.py
+```python
+indexes = [int(s) for s in input("输入要纳入的编号，用英文逗号分隔：").split(",")]
+keys = [rows[i]["key"] for i in indexes]
+run = client.post(base + "/runs", json={
+    "content": "比较长文本摘要方法、评价指标和局限",
+    "constraints": {"library_keys": keys, "deep_read_limit": 3}
+}).raise_for_status().json()
+print("进度流", run["stream_url"])
+print("当前状态", client.get(base + "/webui-thread").raise_for_status().json()["status"])
 ```
 
-后端默认监听 `127.0.0.1:8000`，开发模式自动重载。API 文档：<http://127.0.0.1:8000/docs>
+<details>
+<summary>导入本地 PDF、设置标签和导出 Word 的 Python 示例</summary>
 
-### 4. 启动前端
+下方代码复用前面创建的 `client` 和 `base`。请准备 `paper.pdf` 和 `review.md`，也可以单独运行其中一段。
 
-```powershell
-npm run front:dev
+```python
+from pathlib import Path
+
+pdf = Path("paper.pdf")
+item = client.post(base + "/library/pdf", params={"name": pdf.name},
+                   headers={"Content-Type": "application/pdf"},
+                   content=pdf.read_bytes()).raise_for_status().json()
+client.post(base + "/library/flags", json={
+    "keys": [item["key"]], "favorite": True, "tags": ["重点阅读"]
+}).raise_for_status()
+
+markdown = Path("review.md").read_text(encoding="utf-8")
+doc = client.post(base + "/word", json={"markdown": markdown}).raise_for_status()
+Path("review.docx").write_bytes(doc.content)
 ```
 
-打开 <http://127.0.0.1:5173/>，先进入「模型设置」测试模型，再进入会话工作台创建研究任务。
+PDF 上传请求直接发送文件字节。要把上传的文件纳入研究，将返回的 `item["key"]` 加入新任务的 `library_keys`。Word 接口接收 Markdown 正文。BibTeX、RIS 和 CSV 由[前端导出模块](front/src/lib/library.ts)生成。
 
-前端默认只监听本机，并代理 `/api`、`/webui` 请求到 `127.0.0.1:8000`。如需局域网其他设备访问：
+</details>
 
-```powershell
-npm run front:dev:network
+
+## 数据与模型
+
+- 会话、文献和缓存保存在本地。启动研究后，论文内容可能发送到你配置的模型服务并产生费用。处理未发表材料前，请确认服务商的数据使用规则。
+- PDF 导入会读取文档属性及开头节选。作者、年份等题录信息可能不完整。是否阅读全文取决于精读预算和解析结果，正式引用前请核对原文。
+- 请勿提交或分享 `config/model.json`、`data/`、`logs/` 或未经检查的轨迹包。
+
+## 开发与测试
+
+前端使用 Vue 3、TypeScript 和 Vite，后端使用 FastAPI、LangGraph 与 SQLite。开发时先启动后端，再在另一终端运行 `npm run front:dev`。
+
+```bash
+uv run --frozen python -m unittest discover -s test
+npm run front:build
 ```
 
----
+[检索和引用回归测试](test/test_paper_agent_regressions.py) 覆盖 DOI、多源合并、链接与数值区间。[工作台测试](test/test_workspace.py) 覆盖 PDF 缓存复用、会话隔离、人工选文、Word 导出、引用标记和事件回放。真实模型测试需另行配置。
 
-## 🔧 模型配置
-
-「模型设置」页面只需要填写一份模型服务信息（接口协议、API 地址、密钥、模型），所有节点默认共用它。保存时只更新表单上的这几个字段，配置文件里的其它参数保持不变。
-
-系统也支持按角色指定不同模型，每个 Agent 可独立指定模型档位（需要手动编辑配置文件）：
-
-- 配置主文件：`config/model.json`（含密钥，不入库），示例见 `config/model.example.json`，系统参数见 `config/system.yaml`
-
-| Agent | 默认档位 | 主要职责 |
-| --- | --- | --- |
-| `SearchAgent` | `luna_agent` | 从研究主题生成关键词、子主题和检索约束 |
-| `ReadAgent` | `default_agent` | 阅读摘要，判断相关性并整理笔记 |
-| `AnalyseAgent` | `solar_agent` | 分析子主题，并综合研究现状与趋势 |
-| `WritingOutlineAgent` | `default_agent` | 生成正文大纲和证据映射 |
-| `WritingAgent` | `default_agent` | 逐节写作、调用资料工具和审查修改 |
-
-没有配置 `luna_agent` / `solar_agent` 时回退到必需的 `default_agent`；`default_agent` 缺失时配置无法工作。「模型设置」页面只维护 `default_agent`，文件里若存在 `luna_agent` / `solar_agent`，页面会给出提示。
-
-### Provider 后端
-
-支持 `backend` 类型：`openai`、`openai_compat`、`anthropic`、`anthropic_compat`。示例：
-
-```json
-{
-  "providers": {
-    "my_provider": {
-      "backend": "openai_compat",
-      "api_key_env": "OPENAI_API_KEY",
-      "api_base": "https://api.openai.com/v1",
-      "extra_headers": {},
-      "extra_body": {}
-    }
-  }
-}
-```
-
-`api_key` 与 `api_key_env` 二选一即可。使用兼容网关时通常需要同时填写 `backend`、`api_base` 和模型名称。
-
-### 系统参数
-
-`config/system.yaml` 主要影响阅读节点：缓存目录、连接/下载超时、最大文件大小、文本分块、向量库路径与集合名等参数均可在此调整。
-
----
-
-## 💬 交流社群
-
-加入 Paper-Agent 用户交流群，获取最新动态、使用技巧与技术讨论：
-
-<p align="center">
-  <img src="assets/paper-agent-QQ.jpg" width="280" alt="QQ 交流群二维码" />
-  <br>
-  <em>（QQ 群号：340020097）</em>
-</p>
-
----
-
-## ❤️ 特别致谢
-
-感谢 **@GreatZack** 对 Paper-Agent 的持续投入与核心贡献：
-
-<p align="center">
-  <a href="https://github.com/GreatZack">
-    <img src="https://github.com/GreatZack.png" width="80" height="80" style="border-radius:50%" alt="GreatZack" />
-  </a>
-  <br>
-  <strong><a href="https://github.com/GreatZack">@GreatZack</a></strong>
-</p>
-
----
-
-## 🤝 参与贡献
-
-欢迎提交 Issue 和 Pull Request。建议贡献前先完成：
-
-1. 在 `test/` 中补充或更新对应行为的测试；
-2. 运行 `uv run python -m unittest discover -s test -v`；
-3. 运行 `npm run front:build`，确保前端类型检查和构建通过；
-4. 在 PR 描述中说明改动范围、配置影响和复现步骤。
-
-项目地址：<https://github.com/Tswoen/Paper-Agent>
-
----
-
-## ⭐ Star History
-
-<p align="center">
-  <a href="https://www.star-history.com/#Tswoen/Paper-Agent&Date">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Tswoen/Paper-Agent&type=Date&theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Tswoen/Paper-Agent&type=Date" />
-      <img alt="Paper-Agent Star History Chart" src="https://api.star-history.com/svg?repos=Tswoen/Paper-Agent&type=Date" width="720" />
-    </picture>
-  </a>
-  <br>
-  <em>如果 Paper-Agent 对你有帮助，欢迎点个 Star ⭐</em>
-</p>
-
----
-
-<div align="center">
-
-**让论文检索更快，让研究脉络更清楚。**
-
-</div>
+感谢 [Tswoen](https://github.com/Tswoen)、[GreatZack](https://github.com/GreatZack) 及上游贡献者。可查阅 [上游原版说明](README.upstream.md) 了解原有架构与工作流程。使用本分支时请以上方启动步骤为准。

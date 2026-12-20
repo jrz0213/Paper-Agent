@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from src.repositories.sessions.base import SessionRepository
+from src.services import library
 from src.services.session_runs import SessionRunService, encode_sse
 from src.services.trace_bundle import TraceBundleService
 from src.services.sessions import (
@@ -56,7 +57,45 @@ def create_sessions_router(
     async def get_thread(session_key: str) -> JsonObject:
         """读取指定会话的完整线程快照。"""
 
-        return fetch_thread(repo, session_key)
+        thread = fetch_thread(repo, session_key)
+        active = resolved_run_service.broker.active_run_id(session_key)
+        if active and thread.get("status") in {"running", "cancel_requested"}:
+            thread["active_run_id"] = active
+        return thread
+
+    @router.get("/{session_key}/library")
+    async def get_library(session_key: str):
+        rows = await asyncio.to_thread(library.catalog, repo, session_key)
+        return {"rows": list(rows.values())}
+
+    @router.post("/{session_key}/library/search")
+    async def search_library(session_key: str, request: Request):
+        return await library.preview(repo, session_key, await _json_body(request))
+
+    @router.post("/{session_key}/library/flags")
+    async def update_library(session_key: str, request: Request):
+        await asyncio.to_thread(library.annotate, repo, session_key, await _json_body(request))
+        return {"ok": True}
+
+    @router.post("/{session_key}/library/pdf")
+    async def upload_pdf(session_key: str, request: Request, name: str = "paper.pdf"):
+        repo.get(session_key)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 32 * 1024 * 1024:
+                raise HTTPException(413, "单个 PDF 最大 32 MB")
+            data.extend(chunk)
+        return await asyncio.to_thread(library.import_pdf, repo, session_key, bytes(data), name)
+
+    @router.post("/{session_key}/word")
+    async def download_word(session_key: str, request: Request):
+        from src.services.word import render_word
+        repo.get(session_key)
+        data = await _json_body(request)
+        result = await asyncio.to_thread(render_word, str(data.get("markdown") or ""))
+        return StreamingResponse(iter([result]),
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": 'attachment; filename="review.docx"'})
 
     @router.get("/{session_key}/traces")
     async def get_traces(session_key: str) -> JsonObject:

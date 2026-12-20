@@ -93,3 +93,5 @@ data/*
 .impeccable/*
 logs/*
 
+
+.bootstrap/

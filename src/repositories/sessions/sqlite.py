@@ -893,6 +893,19 @@ class SQLiteSessionRepository(SessionRepository):
         )
         if artifact is None:
             return None
+        return self._validated_artifact_path(key, artifact)
+
+    def read_artifact_paths(self, key: str, records: list[JsonObject]) -> dict[str, Path]:
+        """复用已加载的会话快照，避免打开文献库时为每篇笔记重读全量历史。"""
+        paths = {}
+        for item in records:
+            path = self._validated_artifact_path(key, item)
+            if path is not None:
+                paths[item["id"]] = path
+        return paths
+
+    def _validated_artifact_path(self, key: str, artifact: JsonObject) -> Path | None:
+        artifact_id = artifact.get("id")
         raw_path = str(artifact.get("path") or "").strip()
         if not raw_path:
             return None

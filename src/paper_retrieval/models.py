@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+import re
+from urllib.parse import unquote
+
+
+def normalize_doi(value: str | None) -> str:
+    return re.sub(r'^(?:https?://(?:dx[.])?doi[.]org/|doi:\s*)', '', unquote((value or '').strip()), flags=re.I).strip()
 
 
 JsonObject = dict[str, Any]
@@ -40,6 +46,11 @@ class PaperDocument:
         如果 connector 明确传入 `paperId=""`，表示这个来源没有可靠唯一编号，不会被这里覆盖。
         """
 
+        if self.doi:
+            previous = self.doi
+            self.doi = normalize_doi(previous)
+            if self.paperId == previous:
+                self.paperId = self.doi
         if self.paperId is None:
             self.paperId = self.doi or self.id
         if not self.journal_conference and self.venue:

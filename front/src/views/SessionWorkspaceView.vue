@@ -14,6 +14,8 @@ import {
 } from "lucide-vue-next";
 
 import { ApiRequestError, cancelSessionRun, createSession, fetchSessionThread, startSessionRun, subscribeSessionRun } from "../api/sessions";
+import LibraryDialog from "../components/session/LibraryDialog.vue";
+import { api, base, download } from "../lib/library";
 import SessionComposer from "../components/session/SessionComposer.vue";
 import ExecutionFlowStatus from "../components/session/ExecutionFlowStatus.vue";
 import MarkdownDocument from "../components/MarkdownDocument.vue";
@@ -55,6 +57,36 @@ const streamSource = ref<EventSource | null>(null);
 const manualClose = ref(false);
 const timelineSnapshot = ref<SessionTimelineSnapshot | null>(null);
 const traceDrawerOpen = ref(false);
+const libraryMode = ref("");
+const expandedFlow = ref(false);
+const reconnecting = ref(false);
+const exporting = ref(false);
+let reconnect: number | undefined;
+async function openLibrary(mode: string) {
+  try {
+    const key = await ensureActiveSession();
+    if (key === selectedSessionKey.value) libraryMode.value = mode;
+  } catch (e) { handleError(e, "打开文献库失败"); }
+}
+function removeSelected(keys: string[]) {
+  const remaining = constraints.value.library_keys?.filter(k => !keys.includes(k));
+  constraints.value.library_keys = remaining?.length ? remaining : undefined;
+}
+function applySelection(keys: string[]) {
+  constraints.value = { ...constraints.value, library_keys: keys };
+  libraryMode.value = "";
+  if (!draft.value) draft.value = latestUserPrompt.value;
+}
+async function exportWord() {
+  exporting.value = true;
+  try {
+    const name = selectedTitle.value.replace(/[\\/:*?"<>|]/g,"_").slice(0,80);
+    const result = await api(base(selectedSessionKey.value) + "/word", {markdown: finalResultMarkdown.value});
+    download(await result.blob(), (name || "综述") + ".docx");
+  } catch (e) { handleError(e, "Word 导出失败"); }
+  finally { exporting.value = false; }
+}
+
 function flattenRuntimeEvents(
   events: SessionTimelineSnapshot["runtimeEvents"],
 ): SessionTimelineSnapshot["runtimeEvents"] {
@@ -110,6 +142,7 @@ const shouldShowTimeline = computed(() => {
 const shouldShowWelcomeComposer = computed(() => !threadLoading.value && !shouldShowTimeline.value);
 
 const statusText = computed(() => {
+  if (reconnecting.value) return "连接中断，正在重连…";
   if (cancelling.value || currentStatus.value === "cancel_requested") {
     return "正在停止";
   }
@@ -267,6 +300,9 @@ async function selectSession(sessionKey: string) {
   cancelling.value = false;
   traceDrawerOpen.value = false;
   selectedSessionKey.value = sessionKey;
+  libraryMode.value = "";
+  expandedFlow.value = false;
+  draft.value = "";
   constraints.value = {};
   threadLoading.value = true;
   try {
@@ -303,6 +339,9 @@ function resetToBlankWorkspace() {
   traceDrawerOpen.value = false;
   selectedSessionKey.value = "";
   selectedTitle.value = "新的研究主题";
+  libraryMode.value = "";
+  expandedFlow.value = false;
+  draft.value = "";
   constraints.value = {};
   selectedRunStartedAt.value = null;
   timelineSnapshot.value = null;
@@ -320,6 +359,7 @@ async function submitTopic() {
   }
 
   sending.value = true;
+  expandedFlow.value = false;
   const submittedContent = content;
   draft.value = "";
 
@@ -380,6 +420,7 @@ function openStream(sessionKey: string, streamUrl: string) {
       sending.value = false;
     },
     onEvent: async (event) => {
+      if (sessionKey !== selectedSessionKey.value || event.run_id !== activeRunId.value) return;
       aggregator.apply(event);
       syncSnapshot();
       if (event.run_started_at) {
@@ -390,18 +431,13 @@ function openStream(sessionKey: string, streamUrl: string) {
       }
     },
     onError: async () => {
-      if (manualClose.value) {
+      if (manualClose.value || sessionKey !== selectedSessionKey.value) {
         return;
       }
       closeStream(true);
       sending.value = false;
-      pushToast({
-        tone: "error",
-        title: "流式连接已中断",
-        description: "正在尝试使用最新线程快照恢复页面状态。",
-      });
-      await reloadCurrentThread();
-      emit("refreshSessions");
+      reconnecting.value = true;
+      retryConnection(sessionKey);
     },
   });
 }
@@ -428,7 +464,9 @@ async function handleRunFinished(sessionKey: string, event: SessionRuntimeEvent)
   sending.value = false;
   cancelling.value = false;
   activeRunId.value = null;
-  await reloadCurrentThread();
+  try { await reloadCurrentThread(); }
+  catch { retryConnection(sessionKey); }
+  if (selectedSessionKey.value !== sessionKey) return;
   emit("refreshSessions");
   if (event.status === "failed") {
     pushToast({
@@ -451,9 +489,7 @@ async function handleRunFinished(sessionKey: string, event: SessionRuntimeEvent)
     title: "工作流已完成",
     description: "最新检索结果和产物清单已同步到当前会话。",
   });
-  if (selectedSessionKey.value !== sessionKey) {
-    emit("update:selectedKey", sessionKey);
-  }
+
 }
 
 /** 若当前还没有活动会话，则自动创建一个空会话再继续提交流程。 */
@@ -472,6 +508,8 @@ async function ensureActiveSession() {
 /** 关闭当前 EventSource，避免切换会话后仍然消费旧流。 */
 function closeStream(markAsManual: boolean) {
   manualClose.value = markAsManual;
+  reconnecting.value = false;
+  window.clearTimeout(reconnect);
   if (streamSource.value) {
     streamSource.value.close();
     streamSource.value = null;
@@ -482,8 +520,13 @@ function closeStream(markAsManual: boolean) {
 function hydrateThread(thread: SessionThread) {
   selectedTitle.value = thread.title || "会话时间线";
   selectedRunStartedAt.value = thread.run_started_at;
-  aggregator.hydrate(thread);
+  // Broker replays the entire active run, so hydrate only earlier runs.
+  const run = thread.active_run_id;
+  aggregator.hydrate(run ? {...thread, events: thread.events.filter(e => e.metadata.run_id !== run)} : thread);
   syncSnapshot();
+  reconnecting.value = false;
+  activeRunId.value = run ?? null;
+  if (run) openStream(thread.key, base(thread.key) + "/runs/" + encodeURIComponent(run) + "/stream");
 }
 
 /** 把聚合器当前快照写回响应式状态，驱动页面刷新。 */
@@ -492,13 +535,26 @@ function syncSnapshot() {
   selectedRunStartedAt.value = timelineSnapshot.value.runStartedAt;
 }
 
+function retryConnection(key: string, delay = 1000) {
+  reconnect = window.setTimeout(async () => {
+    if (key !== selectedSessionKey.value) return;
+    try {
+      await reloadCurrentThread();
+      emit("refreshSessions");
+    } catch {
+      if (key === selectedSessionKey.value) retryConnection(key, Math.min(15000, delay * 2));
+    }
+  }, delay);
+}
+
 /** 重新拉取当前会话线程，用于 run 完成或断流后的状态修复。 */
 async function reloadCurrentThread() {
   if (!selectedSessionKey.value) {
     return;
   }
-  const thread = await fetchSessionThread(selectedSessionKey.value);
-  hydrateThread(thread);
+  const key = selectedSessionKey.value;
+  const thread = await fetchSessionThread(key);
+  if (key === selectedSessionKey.value) hydrateThread(thread);
 }
 
 /** 根据会话摘要构造一个空线程，便于新建会话后立即切换 UI。 */
@@ -600,23 +656,22 @@ function handleError(error: unknown, title: string) {
             v-if="shouldShowWelcomeComposer"
             v-model="draft"
             variant="welcome"
-            heading="今天想研究什么？"
-            helper-text="提出一个研究问题，剩下的交给 Paper Agent。"
-            placeholder="输入研究主题或问题……"
-            :rows="2"
             :running="isRunning"
             :sending="sending || props.creatingSession"
             :cancellable="Boolean(activeRunId)"
             :cancelling="cancelling"
-            :status-text="statusText"
             v-model:constraints="constraints"
-            @submit="submitTopic"
+            @library="openLibrary" @submit="submitTopic"
             @cancel="cancelActiveRun"
           />
 
           <template v-else-if="shouldShowTimeline">
             <div v-if="latestUserPrompt" class="session-user-prompt">{{ latestUserPrompt }}</div>
+            <button v-if="currentStatus==='completed' && finalResultMarkdown" class="pa-btn pa-flow" @click="expandedFlow = !expandedFlow" :aria-expanded="expandedFlow">
+              <CheckCircle2 :size="16"/>研究已完成 · {{ expandedFlow ? "收起流程" : "查看执行流程" }}
+            </button>
             <ExecutionFlowStatus
+              v-if="expandedFlow || currentStatus!=='completed' || !finalResultMarkdown"
               :stages="executionFlow.stages"
               :active-stage-key="executionFlow.activeStageKey"
               :loading="threadLoading"
@@ -628,6 +683,7 @@ function handleError(error: unknown, title: string) {
           <section v-if="finalResultMarkdown" class="session-final-result">
             <div class="session-final-result-head">
               <div><span class="eyebrow">Research Result</span><h3>最终综述</h3></div>
+              <button class="pa-btn" :disabled="exporting || isRunning" @click="exportWord"><FileDown :size="16"/>导出 Word</button>
             </div>
             <MarkdownDocument class="session-final-result-body" :content="finalResultMarkdown" />
           </section>
@@ -641,14 +697,12 @@ function handleError(error: unknown, title: string) {
         <SessionComposer
           v-if="!shouldShowWelcomeComposer"
           v-model="draft"
-          placeholder="补充要求，或等待当前任务完成……"
           :running="isRunning"
           :sending="sending || props.creatingSession"
           :cancellable="Boolean(activeRunId)"
           :cancelling="cancelling"
-          :status-text="statusText"
           v-model:constraints="constraints"
-          @submit="submitTopic"
+          @library="openLibrary" @submit="submitTopic"
           @cancel="cancelActiveRun"
         />
       </div>
@@ -705,6 +759,9 @@ function handleError(error: unknown, title: string) {
       </aside>
     </section>
 
+    <LibraryDialog v-if="libraryMode && selectedSessionKey" :key="selectedSessionKey"
+      :session="selectedSessionKey" :topic="draft.trim()" :constraints="constraints" :mode="libraryMode"
+      :running="isRunning" @close="libraryMode = ''" @select="applySelection" @remove="removeSelected" />
     <TraceDrawer
       v-if="traceDrawerOpen && selectedSessionKey"
       :key="selectedSessionKey"

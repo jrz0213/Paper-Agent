@@ -71,8 +71,8 @@ def run_search_agent_node():
     async def _node(state: State, runtime: Runtime[WorkflowRuntimeContext] | None) -> State:
         """异步执行检索节点，让图层可以自然接入 ainvoke。"""
 
-        resolved_service = PaperSearchService()
-        resolved_llm: ProviderSnapshot | None = load_search_agent_llm()
+        manual = state.get("request", {}).get("constraints", {}).get("library_keys")
+        resolved_llm: ProviderSnapshot | None = None if manual is not None else load_search_agent_llm()
         resolved_sink = _resolve_search_sink(runtime)
         reporter = _resolve_reporter(runtime)
         runtime_resources = _resolve_runtime_resources(runtime)
@@ -91,8 +91,21 @@ def run_search_agent_node():
             if reporter is not None:
                 reporter.progress("检索条件模型调用完成", stage="plan_search", **usage)
 
-        agent = SearchAgent(AgentContext(llm=resolved_llm, usage_callback=report_search_usage))
-        agent_update = await agent.async_run(state)
+        if manual is not None:
+            from src.services.library import selected_papers
+            if resolved_sink is None:
+                raise ValueError("人工筛选需要当前会话")
+            chosen = await asyncio.to_thread(selected_papers, resolved_sink.repo, resolved_sink.session_key, manual)
+            direction = SearchSubtopic(subtopic=request_topic, keyword=request_topic)
+            for item in chosen:
+                _attach_search_origin(item, direction)
+            agent_update = {"search_intent": SearchIntent(topic=request_topic, subtopics=[direction],
+                            keywords=[request_topic], max_results=len(chosen),
+                            sources=list(dict.fromkeys(p.source for p in chosen if p.source))),
+                            "diagnostics": {"manual_selection": True}}
+        else:
+            agent = SearchAgent(AgentContext(llm=resolved_llm, usage_callback=report_search_usage))
+            agent_update = await agent.async_run(state)
         intent = agent_update["search_intent"]
         search_halted = bool(agent_update.get("search_halted"))
         agent_diagnostics = dict(agent_update.get("diagnostics") or {})
@@ -131,13 +144,18 @@ def run_search_agent_node():
                     stage="intent_ready",
                 )
 
-        if search_halted:
-            raw_papers: list[PaperDocument] = []
+        if manual is not None:
+            raw_papers = chosen
+            candidate_pool_size = len(chosen)
+            search_execution = SearchExecutionResult(chosen, len(chosen), intent.sources,
+                {src: sum(p.source == src for p in chosen) for src in intent.sources}, {})
+        elif search_halted:
+            raw_papers = []
         else:
             if reporter is not None:
                 reporter.progress("正在从论文数据源拉取候选结果", stage="fetch_results")
             search_execution = await _execute_search_intent(
-                resolved_service,
+                PaperSearchService(),
                 intent,
                 runtime_resources=runtime_resources,
                 candidate_limit=candidate_pool_size,
@@ -170,9 +188,10 @@ def run_search_agent_node():
 
         # 语义过滤：把候选池交给大模型按“研究内容是否真正相关”再筛一轮。
         # 语义过滤能识别“搜机器学习时 transformer 论文也相关”这种字面命中做不到的事。
+        unchecked: list[str] = []
         semantic_kept = pool
         semantic_discarded: list[JsonObject] = []
-        if search_config.semantic_filter_enabled and pool:
+        if manual is None and search_config.semantic_filter_enabled and pool:
             if reporter is not None:
                 reporter.progress(
                     "正在按语义筛选论文",
@@ -184,6 +203,7 @@ def run_search_agent_node():
                 topic=request_topic,
                 llm=resolved_llm if isinstance(resolved_llm, ProviderSnapshot) else None,
                 batch_size=search_config.filter_batch_size,
+                unchecked=unchecked,
             )
         # 语义过滤后保留的论文直接截断到用户要的篇数，作为最终检索结果。
         search_results = list(semantic_kept[:max_results])
@@ -222,6 +242,7 @@ def run_search_agent_node():
             "sources_used": list(search_execution.sources_used),
             "source_results": dict(search_execution.source_results),
             "source_errors": dict(search_execution.source_errors),
+            "semantic_unchecked_ids": unchecked,
             "subtopics": [
                 {
                     "subtopic": subtopic.subtopic,
@@ -233,7 +254,7 @@ def run_search_agent_node():
 
         if reporter is not None:
             reporter.progress(
-                f"语义筛选已完成，保留 {len(search_results)} 篇论文",
+                f"已选定 {len(search_results)} 篇论文" + (f"；{len(unchecked)} 篇候选未完成语义筛选" if unchecked else ""),
                 stage="rank_completed",
                 selected_paper_count=len(search_results),
             )
@@ -698,6 +719,7 @@ async def _filter_semantically_relevant(
     topic: str,
     llm: ProviderSnapshot | None,
     batch_size: int,
+    unchecked: list[str] | None = None,
 ) -> tuple[list[PaperDocument], list[JsonObject]]:
     """用大模型对候选论文做语义相关性过滤，返回 (保留列表, 丢弃列表)。
 
@@ -714,6 +736,11 @@ async def _filter_semantically_relevant(
     for start in range(0, len(papers), batch_size):
         batch = papers[start : start + batch_size]
         keep_indices = await _filter_one_batch(batch, topic=topic, llm=llm)
+        if keep_indices is None:
+            if unchecked is not None:
+                unchecked.extend(p.paperId or p.id for p in batch)
+            kept.extend(batch)
+            continue
         for offset, paper in enumerate(batch):
             if offset in keep_indices:
                 kept.append(paper)
@@ -728,7 +755,7 @@ async def _filter_semantically_relevant(
     return kept, discarded
 
 
-async def _filter_one_batch(batch: list[PaperDocument], *, topic: str, llm: ProviderSnapshot) -> set[int]:
+async def _filter_one_batch(batch: list[PaperDocument], *, topic: str, llm: ProviderSnapshot) -> set[int] | None:
     """让大模型判断一批论文中哪些与主题相关，返回保留下来的索引集合。"""
 
     lines: list[str] = []
@@ -748,7 +775,7 @@ async def _filter_one_batch(batch: list[PaperDocument], *, topic: str, llm: Prov
         content = await _call_filter_llm(llm.provider, messages)
     except Exception:
         # 语义过滤模型调用失败时，宁可多保留不漏，返回整批。
-        return set(range(len(batch)))
+        return None
     match = re.search(r"\[[\d,\s]*\]", content)
     if match:
         try:
@@ -757,7 +784,7 @@ async def _filter_one_batch(batch: list[PaperDocument], *, topic: str, llm: Prov
         except json.JSONDecodeError:
             pass
     # 解析不出结果时保留整批，避免因为模型输出格式问题误删论文。
-    return set(range(len(batch)))
+    return None
 
 
 async def _call_filter_llm(provider: Any, messages: list[JsonObject]) -> str:
@@ -776,7 +803,7 @@ async def _call_filter_llm(provider: Any, messages: list[JsonObject]) -> str:
 def _paper_dedupe_key(paper: PaperDocument) -> str:
     """为论文生成稳定的去重键，优先使用统一后的 paperId。"""
 
-    paper_id = (paper.paperId or "").strip().lower()
+    paper_id = (paper.doi or paper.paperId or "").strip().lower()
     if paper_id:
         return f"paper_id:{paper_id}"
     return f"title:{paper.title.strip().lower()}"

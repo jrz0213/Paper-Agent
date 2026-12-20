@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronLeft, History, LoaderCircle, MessageSquareText, Plus, Settings, Trash2 } from "lucide-vue-next";
+import { BookOpen, ChevronLeft, History, LoaderCircle, MessageSquareText, Plus, Settings, Trash2 } from "lucide-vue-next";
 import { computed } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 
@@ -76,7 +76,7 @@ function statusLabel(status: SessionStatus) {
   <aside class="sidebar" :data-collapsed="collapsed">
     <div class="sidebar-head">
       <RouterLink class="brand-lockup" to="/sessions" aria-label="Paper Agent 首页">
-        <span class="brand-mark">PA</span>
+        <span class="brand-mark"><BookOpen :size="21"/></span>
         <span v-if="!collapsed" class="brand-copy"><strong>Paper Agent</strong></span>
       </RouterLink>
       <button

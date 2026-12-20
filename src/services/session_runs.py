@@ -87,6 +87,11 @@ class SessionRunBroker:
         with self._lock:
             return self._runs.get(run_id)
 
+    def active_run_id(self, session_key: str) -> str | None:
+        with self._lock:
+            return next((run_id for run_id, state in self._runs.items()
+                         if state.session_key == session_key and not state.closed), None)
+
     def has_active_session(self, session_key: str) -> bool:
         """判断当前进程是否仍持有指定会话的活动 run。"""
 
@@ -168,6 +173,10 @@ class SessionRunBroker:
             if state is None or state.closed:
                 return
             state.closed = True
+            # 保留近期回放，活动任务和仍在订阅的流不淘汰。
+            closed = [key for key, item in self._runs.items() if item.closed and not item.subscribers]
+            for key in closed[:-32]:
+                self._runs.pop(key, None)
             subscribers = list(state.subscribers)
 
         for queue in subscribers:

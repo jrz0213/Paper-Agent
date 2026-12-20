@@ -48,6 +48,7 @@ export interface SessionArtifact {
 }
 
 export interface SessionThread {
+  active_run_id?: string;
   key: string;
   title: string;
   status: SessionStatus | string;
@@ -117,6 +118,7 @@ export interface SessionTurnTracePayload {
 
 /** 用户可以在提交主题时附带的检索和阅读限制。空字段不会写入请求。 */
 export interface SessionConstraints {
+  library_keys?: string[];
   year_from?: number;
   year_to?: number;
   max_results?: number;

@@ -233,7 +233,7 @@ def run_writing_node():
 
         # 中文说明：引用顺序以正文里 paperId 第一次出现的位置为准，
         # 这样最后的参考文献编号和正文阅读顺序一致。
-        candidate_paper_ids = _extract_paper_ids_from_sections(written_sections)
+        candidate_paper_ids = _extract_paper_ids_from_sections([*written_sections, {"content": abstract}])
         paper_metadata = _collect_paper_metadata(
             candidate_paper_ids,
             search_results=search_results,
@@ -256,7 +256,7 @@ def run_writing_node():
         # 否则会被误排成一条看似正规的参考文献。
         written_sections = _remove_unknown_paper_citations(written_sections, unknown_paper_ids)
         abstract = _remove_unknown_citation_markers(abstract, unknown_paper_ids)
-        cited_paper_ids = _extract_paper_ids_from_sections(written_sections)
+        cited_paper_ids = _extract_paper_ids_from_sections([*written_sections, {"content": abstract}])
         references = _build_references(cited_paper_ids, paper_metadata)
         if reporter is not None:
             # 中文说明：摘要生成结束后发送完成状态，避免摘要卡一直停留在“处理中”。
@@ -525,7 +525,7 @@ def _replace_section_citations(
 def _replace_citation_numbers(content: str, citation_index_by_paper_id: dict[str, str]) -> str:
     """替换一段文本中的论文编号，普通 Markdown 方括号保持不变。"""
 
-    citation_pattern = re.compile(r"\[([^\[\]\r\n]+)\]")
+    citation_pattern = re.compile(r"(?<![!\\])\[([^\[\]\r\n]+)\](?!\s*\()")
 
     def replace(match: re.Match[str]) -> str:
         candidate = match.group(1).strip().strip('"').strip("'").strip()
@@ -544,7 +544,7 @@ def _extract_paper_ids_from_sections(sections: list[JsonObject]) -> list[str]:
     declared_by_key = {paper_id.lower(): paper_id for paper_id in declared_ids}
     found: list[str] = []
     seen: set[str] = set()
-    citation_pattern = re.compile(r"\[([^\[\]\r\n]+)\]")
+    citation_pattern = re.compile(r"(?<![!\\])\[([^\[\]\r\n]+)\](?!\s*\()")
     for section in sections:
         content = str(section.get("content") or "")
         for match in citation_pattern.finditer(content):
@@ -555,7 +555,10 @@ def _extract_paper_ids_from_sections(sections: list[JsonObject]) -> list[str]:
             if _is_chunk_id(candidate):
                 continue
             paper_id = declared_by_key.get(candidate.lower(), candidate)
-            if candidate.lower() not in declared_by_key and not re.search(r"\d|[:/.]", candidate):
+            if candidate.lower() not in declared_by_key and not re.fullmatch(
+                r"(?:10\.\d{4,9}/\S+|(?:arxiv:)?\d{4}\.\d{4,5}(?:v\d+)?|[a-f\d]{40}|[a-z][\w.:-]*\d[\w.:-]*)",
+                candidate, flags=re.I,
+            ):
                 continue
             key = paper_id.lower()
             if key in seen:
@@ -704,17 +707,17 @@ def _remove_unknown_paper_citations(
 
 
 def _remove_unknown_citation_markers(content: str, unknown_paper_ids: list[str]) -> str:
-    """从一段文字中删除形如 [P1] 的未知引用标记。"""
+    """标记需要人工核实的引用，避免无来源论述静默进入报告。"""
 
     if not content or not unknown_paper_ids:
         return content
 
     unknown_keys = {paper_id.lower() for paper_id in unknown_paper_ids}
-    citation_pattern = re.compile(r"\[([^\[\]\r\n]+)\]")
+    citation_pattern = re.compile(r"(?<![!\\])\[([^\[\]\r\n]+)\](?!\s*\()")
 
     def replace(match: re.Match[str]) -> str:
         paper_id = match.group(1).strip().strip('"').strip("'")
-        return "" if paper_id.lower() in unknown_keys else match.group(0)
+        return "〔引用待核实〕" if paper_id.lower() in unknown_keys else match.group(0)
 
     return citation_pattern.sub(replace, content)
 

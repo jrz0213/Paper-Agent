@@ -565,6 +565,8 @@ def _deduplicate_papers(papers: list[PaperDocument]) -> list[PaperDocument]:
     unique: list[PaperDocument] = []
     for paper in papers:
         key = f"doi:{paper.doi.strip().lower()}" if (paper.doi or "").strip() else f"title:{paper.title.strip().lower()}"
+        if paper.metadata.get("manually_selected"):
+            key = f"selected:{paper.id}"
         if key in seen:
             continue
         seen.add(key)
@@ -1232,7 +1234,10 @@ async def _assign_deep_read_selection(
         if result.failure is not None:
             # 没有可用笔记的论文不参与候选、回捞或精读名额分配。
             continue
-        if not result.relevance.relevant:
+        if not result.relevance.relevant and paper.metadata.get("manually_selected"):
+            result.relevance.uncertain = True
+            result.relevance.reason += "；人工选入，相关性存疑"
+        elif not result.relevance.relevant:
             # 软丢弃：只标记，不删除对象；note.json 会带 discarded 字段照常落盘。
             result.relevance.discarded = True
             result.relevance.status = "discarded"
@@ -1256,7 +1261,9 @@ async def _assign_deep_read_selection(
 
     # 精读名额分配：预算内全取；超预算时一次批量比较选择。
     candidate_ids = [result.paper.id for _, result in candidates]
-    if len(candidates) <= deep_read_limit:
+    if deep_read_limit == 0:
+        selected_paper_ids = set()
+    elif len(candidates) <= deep_read_limit:
         selected_paper_ids = set(candidate_ids)
     else:
         selected_paper_ids = await _select_deep_read_by_llm(

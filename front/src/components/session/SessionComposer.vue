@@ -1,273 +1,102 @@
 <script setup lang="ts">
-import { ArrowUp, LoaderCircle, Square } from "lucide-vue-next";
-import { computed } from "vue";
-
+import { ArrowRight, Search, SlidersHorizontal, FileUp, LibraryBig, Square, LoaderCircle, ArrowUpRight, X, ChevronDown } from "lucide-vue-next";
+import { computed, ref } from "vue";
 import type { SessionConstraints } from "../../types/sessions";
 
-const props = withDefaults(
-  defineProps<{
-    modelValue: string;
-    running: boolean;
-    sending: boolean;
-    cancellable?: boolean;
-    cancelling?: boolean;
-    statusText: string;
-    variant?: "default" | "welcome";
-    heading?: string;
-    helperText?: string;
-    placeholder?: string;
-    rows?: number;
-    constraints: SessionConstraints;
-  }>(),
-  {
-    variant: "default",
-    heading: "今天想研究什么？",
-    helperText: "",
-    placeholder: "输入研究主题或问题……",
-    rows: 1,
-    cancellable: false,
-    cancelling: false,
-  },
-);
-
-const emit = defineEmits<{
-  "update:modelValue": [value: string];
-  "update:constraints": [value: SessionConstraints];
-  submit: [];
-  cancel: [];
+const props = defineProps<{
+  modelValue: string; running: boolean; sending: boolean; cancellable?: boolean;
+  cancelling?: boolean; variant?: "welcome" | "default"; constraints: SessionConstraints;
 }>();
-
-const isWelcomeVariant = computed(() => props.variant === "welcome");
-const isDisabled = computed(() => props.running || props.sending);
-const sendDisabled = computed(
-  () => props.cancelling || (!props.cancellable && (props.running || props.sending || !props.modelValue.trim())),
-);
-
-function onKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-    event.preventDefault();
-    if (!sendDisabled.value) emit("submit");
+const emit = defineEmits<{
+  "update:modelValue": [value: string]; "update:constraints": [value: SessionConstraints];
+  submit: []; cancel: []; library: [mode: string];
+}>();
+const open = ref(false);
+const welcome = computed(() => props.variant === "welcome");
+const busy = computed(() => props.running || props.sending);
+const count = computed(() => props.constraints.library_keys?.length || 0);
+const options = [["arxiv","arXiv"],["openalex","OpenAlex"],["semantic_scholar","Semantic Scholar"]];
+const templates = [
+  ["方法对比","比较长文本摘要中的抽取式与生成式方法，重点分析评价指标、数据集和局限。"],
+  ["研究进展","梳理近五年固态电池界面稳定性的研究进展与技术挑战。"],
+  ["研究空白","总结城市热岛对居民健康的影响，归纳研究共识、争议与尚未解决的问题。"],
+];
+const fields = [
+  ["year_from","起始年份",1000,9999,"不限"], ["year_to","结束年份",1000,9999,"不限"],
+  ["max_results","检索上限",1,60,"60"], ["deep_read_limit","精读上限",0,60,"10"],
+] as const;
+const error = computed(() => {
+  const c = props.constraints;
+  for (const [key,label,min,max] of fields) {
+    if (count.value && key !== "deep_read_limit") continue;
+    const value = c[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) return label + "应为 " + min + " 至 " + max + " 的整数";
   }
+  if (!count.value && c.year_from && c.year_to && c.year_from > c.year_to) return "起始年份不能晚于结束年份";
+  return "";
+});
+function patch(changes: SessionConstraints) { emit("update:constraints", {...props.constraints, ...changes}); }
+function toggle(source: string) {
+  const list = props.constraints.sources || options.map(o => o[0]);
+  const result = list.includes(source) ? list.filter(s => s !== source) : [...list,source];
+  if (result.length) patch({ sources: result });
 }
-
-function activatePrimaryAction() {
-  if (props.cancellable) emit("cancel");
-  else emit("submit");
+function send() {
+  if (!busy.value && props.modelValue.trim() && !error.value) emit("submit");
 }
 </script>
 
 <template>
-  <section
-    class="session-composer-card"
-    :data-variant="props.variant"
-    :aria-busy="running || sending"
-  >
-    <template v-if="isWelcomeVariant">
-      <header class="session-welcome-heading">
-        <p class="session-welcome-eyebrow">AI research workspace</p>
-        <h2>{{ props.heading }}</h2>
-        <p v-if="props.helperText">{{ props.helperText }}</p>
-      </header>
-
-      <div class="session-welcome-prompt-card">
-        <label class="sr-only" for="research-topic-input">研究主题</label>
-        <textarea
-          id="research-topic-input"
-          class="session-composer-textarea"
-          :value="props.modelValue"
-          :rows="props.rows"
-          :placeholder="props.placeholder"
-          :disabled="isDisabled"
-          autofocus
-          @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-          @keydown="onKeydown"
-        />
-        <div class="session-composer-footer">
-          <span>Enter 换行 · Ctrl / ⌘ + Enter 发送</span>
-          <button
-            class="session-composer-send"
-            type="button"
-            :disabled="sendDisabled"
-            :aria-label="props.cancellable ? '停止当前任务' : '开始研究'"
-            @click="activatePrimaryAction"
-          >
-            <LoaderCircle v-if="props.cancelling || (props.running && props.cancellable)" class="spinning" :size="19" />
-            <Square v-else-if="props.cancellable" :size="15" />
-            <ArrowUp v-else :size="18" />
-          </button>
-        </div>
+  <section class="pa-compose" :class="{ welcome }">
+    <header v-if="welcome" class="pa-hero">
+      <div><span class="pa-kicker">RESEARCH WORKSPACE</span>
+        <h1>今天想研究什么？</h1>
+        <p>从一个问题出发，检索文献、精读原文，生成带引用的综述。</p>
       </div>
-      <p class="session-welcome-note">研究过程与产物将自动保存在本地工作区</p>
-    </template>
-
-    <template v-else>
-      <label class="sr-only" for="followup-input">补充要求</label>
-      <textarea
-        id="followup-input"
-        class="session-composer-textarea"
-        :value="props.modelValue"
-        :rows="props.rows"
-        :placeholder="props.placeholder"
-        :disabled="isDisabled"
+      <svg viewBox="0 0 320 140" aria-hidden="true">
+        <circle cx="220" cy="49" r="29" fill="#da8f51"/>
+        <path v-for="i in 28" :key="i" :d="'M0 '+(98+i*1.3)+' Q50 '+(91+i)+' 99 '+(60+i*2.6)+' T195 '+(69+i*2.1)+' Q277 '+(106+i)+' 320 '+(22+i*3.4)" stroke="#437669" stroke-width=".8" fill="none"/>
+        <path v-for="i in 17" :key="'a'+i" :d="'M5 '+(73+i*3)+' Q60 '+(147+i)+' 158 '+(85+i*2.8)+' T316 '+(84+i*3)" stroke="#86a999" stroke-width=".7" fill="none"/>
+      </svg>
+    </header>
+    <div class="pa-prompt">
+      <textarea aria-label="研究主题" :rows="welcome ? 4 : 2" :value="modelValue" :disabled="busy"
         @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-        @keydown="onKeydown"
-      />
-      <button
-        class="session-composer-send"
-        type="button"
-        :disabled="sendDisabled"
-        :aria-label="props.cancellable ? '停止当前任务' : '发送'"
-        @click="activatePrimaryAction"
-      >
-        <LoaderCircle v-if="props.cancelling" class="spinning" :size="18" />
-        <Square v-else-if="props.cancellable" :size="14" />
-        <ArrowUp v-else :size="17" />
-      </button>
-    </template>
+        @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"
+        :placeholder="welcome ? '输入研究主题、问题或检索关键词…' : '输入下一个研究问题…'"/>
+      <div v-if="count" class="pa-pick">仅使用已选的 {{ count }} 篇文献，跳过网络检索
+        <button aria-label="取消选定文献" @click="patch({library_keys: undefined})"><X :size="15"/></button>
+      </div>
+      <div v-if="open" class="pa-conditions">
+        <div v-if="!count" class="pa-sources"><b>数据来源</b>
+          <button v-for="[id,name] in options" :key="id" :disabled="busy" class="pa-btn" :aria-pressed="!constraints.sources || constraints.sources.includes(id)" @click="toggle(id)">{{ name }}</button>
+        </div>
+        <div class="pa-fields">
+          <label v-for="[key,label,min,max,hint] in fields" v-show="!count || key==='deep_read_limit'" :key="key">{{ label }}
+            <input type="number" :disabled="busy" :min="min" :max="max" :placeholder="hint" :value="constraints[key]"
+              @input="patch({[key]: ($event.target as HTMLInputElement).value === '' ? undefined : ($event.target as HTMLInputElement).valueAsNumber})">
+          </label>
+          <label v-if="!count">排除词<input placeholder="逗号分隔" :disabled="busy" :value="constraints.excluded_terms?.join(',')" @change="patch({excluded_terms: ($event.target as HTMLInputElement).value.split(/[,，]/).map(t=>t.trim()).filter(Boolean)})"></label>
+        </div>
+        <button class="pa-btn" @click="emit('update:constraints', {library_keys:constraints.library_keys})">重置条件</button>
+      </div>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <div class="pa-actions">
+        <button class="pa-btn plain" :aria-expanded="open" @click="open = !open"><SlidersHorizontal :size="16"/>检索条件<ChevronDown :size="13"/></button>
+        <button class="pa-btn plain" :disabled="busy" @click="emit('library','pdf')"><FileUp :size="16"/>导入 PDF</button>
+        <button class="pa-btn plain" @click="emit('library','list')"><LibraryBig :size="16"/>文献库</button>
+        <div class="pa-spacer"></div>
+        <button v-if="!count && !busy" class="pa-btn" :disabled="!modelValue.trim() || !!error" @click="emit('library','search')"><Search :size="16"/>先检索</button>
+        <button v-if="cancellable" class="pa-btn primary" :disabled="cancelling" @click="emit('cancel')"><Square :size="15"/>停止</button>
+        <button v-else class="pa-btn primary" :disabled="busy || !modelValue.trim() || !!error" @click="send">{{ busy ? "处理中" : "开始研究" }}<LoaderCircle v-if="busy" class="spinning" :size="16"/><ArrowRight v-else :size="16"/></button>
+      </div>
+    </div>
+    <div v-if="welcome" class="pa-hint"><span>{{ count ? '已指定研究范围' : (constraints.sources || options.map(o => o[0])).map(id => options.find(o => o[0]===id)?.[1]).join('  ·  ') }}</span><span>精读上限 {{ constraints.deep_read_limit ?? 10 }} 篇</span></div>
+    <section v-if="welcome" class="pa-examples">
+      <h2>试试这些研究问题</h2>
+      <div><button v-for="[name,text] in templates" :key="name" @click="emit('update:modelValue', text)">
+        <strong>{{ name }}<ArrowUpRight :size="16"/></strong>{{ text }}
+      </button></div>
+    </section>
   </section>
 </template>
-
-<style scoped>
-.session-composer-card {
-  position: relative;
-  z-index: 20;
-  width: min(100%, 760px);
-  justify-self: center;
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.95);
-  box-shadow: var(--shadow-md);
-}
-.session-composer-card[data-variant="default"] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 20px;
-}
-.session-composer-card[data-variant="welcome"] {
-  display: grid;
-  justify-items: center;
-  width: min(100%, 760px);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.session-welcome-heading {
-  width: 100%;
-  margin-bottom: 120px;
-  text-align: center;
-}
-.session-welcome-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 18px;
-  color: var(--accent);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-}
-.session-welcome-eyebrow::before {
-  width: 6px;
-  height: 6px;
-  content: "";
-  border-radius: 50%;
-  background: var(--accent);
-}
-.session-welcome-heading h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: clamp(var(--text-display-sm), 2.5vw, var(--text-display-lg));
-  font-weight: var(--weight-bold);
-  letter-spacing: -0.035em;
-}
-.session-welcome-heading > p:last-child {
-  margin: 11px 0 0;
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-}
-.session-welcome-prompt-card {
-  width: 100%;
-  padding: 15px 16px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 9px 30px rgba(33, 48, 39, 0.045);
-}
-.session-welcome-prompt-card:focus-within {
-  border-color: #a5c9bc;
-  box-shadow: 0 0 0 3px rgba(22, 124, 116, 0.06);
-}
-.session-composer-textarea {
-  width: 100%;
-  min-height: 35px;
-  max-height: 160px;
-  resize: none;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-sm);
-  line-height: 1.7;
-}
-.session-composer-card[data-variant="default"] .session-composer-textarea {
-  min-height: 30px;
-  max-height: 90px;
-}
-.session-composer-textarea::placeholder {
-  color: var(--text-faint);
-}
-.session-composer-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-}
-.session-composer-footer > span {
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-}
-.session-composer-send {
-  width: 36px;
-  height: 36px;
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  transition: background 150ms ease, transform 150ms ease;
-}
-.session-composer-send:hover:not(:disabled) {
-  background: #0d685f;
-  transform: translateY(-1px);
-}
-.session-composer-send:disabled {
-  background: #e2e0dc;
-  color: #9a9894;
-}
-.session-welcome-note {
-  margin: 11px 0 0;
-  color: var(--text-faint);
-  font-size: var(--text-xs);
-  text-align: center;
-}
-@media (max-width: 720px) {
-  .session-welcome-heading {
-    margin-bottom: 92px;
-  }
-  .session-welcome-heading h2 {
-    font-size: var(--text-xl);
-  }
-  .session-composer-footer > span {
-    display: none;
-  }
-}
-</style>

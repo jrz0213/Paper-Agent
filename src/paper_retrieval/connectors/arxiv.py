@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import httpx
 
-from ..models import PaperDocument, SearchRequest
+from ..models import PaperDocument, SearchRequest, normalize_doi
 from .base import PaperSearchConnector
 
 # arXiv 查询里允许出现的字段前缀白名单（小写比较）。
@@ -343,15 +343,16 @@ class ArxivPaperConnector(PaperSearchConnector):
         published_text = self._text(entry, "atom:published")
         published_year = self._parse_year(published_text)
         pdf_url = ""
-        doi = ""
+        doi = (entry.findtext("{http://arxiv.org/schemas/atom}doi") or "").strip()
         for link in entry.findall("atom:link", self._atom_ns):
             href = (link.attrib.get("href") or "").strip()
             title_attr = (link.attrib.get("title") or "").strip().lower()
             link_type = (link.attrib.get("type") or "").strip().lower()
             if link_type == "application/pdf" and href:
                 pdf_url = href
-            if title_attr == "doi" and href:
-                doi = href.rsplit("/", 1)[-1]
+            if title_attr == "doi" and href and not doi:
+                doi = href
+        doi = normalize_doi(doi)
         unique_id = doi or paper_id
         return PaperDocument(
             id=unique_id or title,
