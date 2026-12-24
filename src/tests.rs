@@ -248,3 +248,12 @@ fn workspace_and_examples() {
         println!("PDF passed • {} pages", paper.pages.len());
     }
 }
+#[test]
+fn historical_project_is_separate() {
+    let p = history_example();
+    assert!(p.archived_run);
+    assert_eq!(p.papers.len(), 39);
+    assert_eq!(p.sections.len(), 19);
+    assert!(p.sections[0].text.contains("手势"));
+    assert!(!Project::new(2).archived_run);
+}

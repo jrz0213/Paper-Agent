@@ -6,7 +6,7 @@ fn http() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(100))
         .connect_timeout(Duration::from_secs(12))
-        .user_agent("PaperAgentDesktop/3.0")
+        .user_agent("Yanji-ResearchDesk/3.0")
         .build()
         .map_err(|e| e.to_string())
 }

@@ -19,6 +19,7 @@ use std::{
 };
 use style::*;
 
+const APP_NAME: &str = "研迹 · Research Desk";
 const NAV: [(&str, &str); 7] = [
     ("\u{e80f}", "研究工作台"),
     ("\u{e8f1}", "文献库"),
@@ -39,6 +40,7 @@ struct Work {
     label: String,
 }
 struct Desk {
+    brand: TextureHandle,
     db: Store,
     view: usize,
     query: String,
@@ -80,7 +82,7 @@ fn main() -> eframe::Result {
             Ok(f) => Some(f),
             Err(e) => {
                 rfd::MessageDialog::new()
-                    .set_title("Paper Agent")
+                    .set_title(APP_NAME)
                     .set_description(format!(
                         "无法独占打开工作区。请检查是否已打开应用，或检查数据目录的写入权限。\n{e}"
                     ))
@@ -96,50 +98,50 @@ fn main() -> eframe::Result {
     {
         [940., 645.]
     } else {
-        [1300., 850.]
+        if std::env::var_os("PAPER_TEST_SCREEN").is_some() {
+            [1466., 730.]
+        } else {
+            [1360., 820.]
+        }
     };
     let vp = ViewportBuilder::default()
         .with_inner_size(size)
         .with_min_inner_size([940., 645.])
         .with_icon(logo());
     eframe::run_native(
-        "Paper Agent · 研究工作台",
+        APP_NAME,
         eframe::NativeOptions {
             viewport: vp,
             ..Default::default()
         },
         Box::new(|cc| {
             setup(&cc.egui_ctx);
-            Ok(Box::new(Desk::new()))
+            Ok(Box::new(Desk::new(&cc.egui_ctx)))
         }),
     )
 }
 fn logo() -> IconData {
-    let mut rgba = vec![];
-    for y in 0..64i32 {
-        for x in 0..64i32 {
-            let end = (x - 32).abs();
-            let line = (0..3).any(|k| (y - 23 - 9 * k + end / 3).abs() < 3 && end < 22);
-            rgba.extend(if line {
-                [255, 255, 255, 255]
-            } else if (x - 32).abs() > 23
-                && (y - 32).abs() > 23
-                && ((x - 32).abs() - 23).pow(2) + ((y - 32).abs() - 23).pow(2) > 80
-            {
-                [0, 0, 0, 0]
-            } else {
-                [83, 73, 211, 255]
-            });
-        }
-    }
+    let img = image::load_from_memory(include_bytes!("../assets/yanji.png"))
+        .expect("embedded icon")
+        .resize_exact(128, 128, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
     IconData {
-        rgba,
-        width: 64,
-        height: 64,
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
     }
 }
 impl Desk {
-    fn new() -> Self {
+    fn new(ctx: &Context) -> Self {
+        let icon = logo();
+        let brand = ctx.load_texture(
+            "yanji",
+            ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            ),
+            TextureOptions::LINEAR,
+        );
         let initial = if std::env::var_os("PAPER_TEST_SCREEN").is_some() {
             Ok(Store {
                 projects: vec![Project::new(1)],
@@ -160,6 +162,7 @@ impl Desk {
             ),
         };
         let mut d = Self {
+            brand,
             db,
             notice,
             blocked,
@@ -182,10 +185,19 @@ impl Desk {
             dirty: None,
             preview: false,
         };
+        if d.db.projects[d.db.active].archived_run {
+            d.view = 5;
+            d.preview = true;
+        }
         if let Ok(v) = std::env::var("PAPER_TEST_SCREEN") {
             d.view = v.parse::<usize>().unwrap_or(0).min(6);
             if d.view > 0 {
-                d.db.projects = vec![demo()];
+                d.db.projects = vec![if d.view == 5 {
+                    d.preview = true;
+                    history_example()
+                } else {
+                    demo()
+                }];
                 d.db.active = 0;
                 if d.view == 3 {
                     d.reader = Some((0, 1, Some(1)))
@@ -205,7 +217,11 @@ impl Desk {
     }
     fn switch(&mut self, i: usize) {
         self.db.active = i;
-        self.view = 0;
+        self.view = if self.db.projects[i].archived_run {
+            5
+        } else {
+            0
+        };
         self.sec = 0;
         self.reader = None;
         self.edit = None;
@@ -214,7 +230,7 @@ impl Desk {
         self.tab = 0;
         self.focus_column = None;
         self.query.clear();
-        self.preview = false;
+        self.preview = self.view == 5;
         self.notice.clear();
         self.dirty = Some(Instant::now())
     }
@@ -598,20 +614,16 @@ impl eframe::App for Desk {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.set_width(181.);
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                        let g = ui.painter();
-                        g.rect_filled(r, 10, ACC);
-                        for y in [10., 16., 22.] {
-                            g.add(Shape::line(
-                                vec![
-                                    r.min + vec2(7., y),
-                                    r.min + vec2(18., y + 4.),
-                                    r.min + vec2(29., y),
-                                ],
-                                Stroke::new(2.0_f32, WHITE),
-                            ));
-                        }
-                        ui.label(RichText::new("Paper Agent").font(bold(19.)).color(WHITE));
+                        ui.image((self.brand.id(), vec2(46., 46.)));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            ui.label(RichText::new("研迹").font(bold(21.)).color(WHITE));
+                            ui.label(
+                                RichText::new("Research Desk")
+                                    .font(bold(12.))
+                                    .color(Color32::from_rgb(186, 191, 236)),
+                            );
+                        });
                     });
                     ui.add_space(14.);
                     if ui
@@ -833,6 +845,17 @@ impl eframe::App for Desk {
                             ui.label(RichText::new(short(&self.notice, 90)).color(INK))
                                 .on_hover_text(&self.notice);
                         }
+                    });
+                });
+        }
+        if self.view == 5 {
+            SidePanel::right("stats")
+                .exact_width(260.)
+                .resizable(false)
+                .frame(Frame::new().fill(WHITE).inner_margin(16))
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| {
+                        crate::views::stats(ui, &p);
                     });
                 });
         }

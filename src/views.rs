@@ -35,7 +35,7 @@ impl Desk {
             let r = Rect::from_min_size(right - vec2(width * 0.41, -1.), vec2(width * 0.43, 100.));
             illustration(ui, r);
             ui.label(
-                RichText::new("P A P E R    A G E N T     /     研究探索")
+                RichText::new("R E S E A R C H    D E S K     /     研迹")
                     .color(Color32::from_rgb(191, 190, 252))
                     .font(bold(12.)),
             );
@@ -1001,7 +1001,14 @@ impl Desk {
                 ui.label(title(p.title(), 24.));
                 for (i, s) in p.sections.iter().enumerate() {
                     line(ui);
-                    ui.label(title(format!("{}. {}", i + 1, s.name), 18.));
+                    ui.label(title(
+                        if p.archived_run {
+                            s.name.clone()
+                        } else {
+                            format!("{}. {}", i + 1, s.name)
+                        },
+                        18.,
+                    ));
                     if s.text.is_empty() {
                         ui.label(sub("尚未撰写"));
                         continue;
@@ -1197,5 +1204,98 @@ impl Desk {
                     .spawn();
             }
         });
+    }
+}
+pub fn stats(ui: &mut Ui, p: &Project) {
+    ui.set_width(228.);
+    ui.spacing_mut().item_spacing.y = 5.;
+    ui.spacing_mut().interact_size.y = 28.;
+    ui.horizontal(|ui| {
+        ui.label(title("运行统计", 19.));
+        if p.archived_run {
+            tag(ui, "2.2 版历史实测", MINT)
+        }
+    });
+    let row = |ui: &mut Ui, label: &str, value: String| {
+        ui.horizontal(|ui| {
+            ui.label(sub(label));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(title(value, 14.));
+            });
+        });
+    };
+    if p.archived_run {
+        ui.label(sub("2026 年 12 月 22 日"));
+        Frame::new()
+            .fill(TINT)
+            .corner_radius(10)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(204.);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("34 分 48 秒").font(bold(21.)).color(ACC));
+                    ui.label(sub("总耗时"));
+                });
+                ui.label(RichText::new("6 / 6 个节点已完成").color(MINT));
+            });
+        for (k, v) in [
+            ("入选论文", "45 篇"),
+            ("研究方向", "4 个"),
+            ("精读论文", "10 篇"),
+            ("全文分块成功", "5 篇"),
+        ] {
+            row(ui, k, v.into())
+        }
+        line(ui);
+        ui.label(title("模型用量", 16.));
+        for (k, v) in [
+            ("总 Token", "1,215,657"),
+            ("输入", "904,438"),
+            ("输出", "311,219"),
+        ] {
+            row(ui, k, v.into())
+        }
+        line(ui);
+        ui.label(title("原始综述", 16.));
+        row(ui, "章节", "6 章 17 节".into());
+        row(ui, "参考文献", "39 条".into());
+        row(ui, "自动审查通过", "14 / 17 节".into());
+        ui.label(sub("以上为历史记录，编辑正文不会改变原始统计。"));
+    } else {
+        line(ui);
+        row(ui, "已选文献", p.selected().len().to_string());
+        row(ui, "原文证据", p.evidence.len().to_string());
+        row(
+            ui,
+            "已写章节",
+            format!(
+                "{} / {}",
+                p.sections
+                    .iter()
+                    .filter(|s| !s.text.trim().is_empty())
+                    .count(),
+                p.sections.len()
+            ),
+        );
+        row(
+            ui,
+            "正文字符",
+            p.sections
+                .iter()
+                .map(|s| s.text.chars().count())
+                .sum::<usize>()
+                .to_string(),
+        );
+        row(
+            ui,
+            "引用证据",
+            p.sections
+                .iter()
+                .flat_map(|s| ids(&s.text))
+                .filter(|i| p.evidence(*i).is_some())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                .to_string(),
+        );
     }
 }

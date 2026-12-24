@@ -2251,7 +2251,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "paper-agent"
+name = "research-desk"
 version = "3.0.0"
 dependencies = [
  "eframe",

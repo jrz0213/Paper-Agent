@@ -140,6 +140,7 @@ pub struct Section {
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Project {
+    pub archived_run: bool,
     pub name: String,
     pub topic: String,
     pub papers: Vec<Paper>,
@@ -184,12 +185,15 @@ pub struct Store {
     pub active: usize,
     pub cfg: Config,
 }
+pub fn history_example() -> Project {
+    serde_json::from_str(include_str!("../assets/history.json")).expect("embedded research")
+}
 pub fn home() -> PathBuf {
-    std::env::var_os("PAPER_AGENT_HOME")
+    std::env::var_os("YANJI_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()))
-                .join("PaperAgent")
+                .join("Yanji")
                 .join("Desktop3")
         })
 }
@@ -221,7 +225,7 @@ impl Store {
             Store::default()
         };
         if d.projects.is_empty() {
-            d.projects.push(Project::new(1));
+            d.projects.push(history_example());
         }
         if d.active >= d.projects.len() {
             d.active = 0
