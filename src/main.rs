@@ -748,11 +748,15 @@ impl eframe::App for Desk {
                             }
                         });
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        ui.label(
-                            RichText::new("    DESKTOP    /    3.0")
-                                .size(11.)
-                                .color(Color32::from_rgb(148, 159, 191)),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.);
+                            ui.hyperlink_to(
+                                RichText::new("GitHub 反馈").size(13.).color(WHITE),
+                                "https://github.com/jrz0213/Paper-Agent/issues/new",
+                            )
+                            .on_hover_text("在浏览器中提交问题或建议");
+                            ui.label(RichText::new(" /  3.0").size(11.).color(Color32::from_rgb(148, 159, 191)));
+                        });
                         if ui
                             .add_sized(
                                 [181., 38.],
